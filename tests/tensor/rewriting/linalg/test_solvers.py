@@ -7,7 +7,7 @@ import pytensor
 from pytensor import function, scan
 from pytensor import tensor as pt
 from pytensor.assumptions.specify import assume
-from pytensor.compile import get_default_mode
+from pytensor.compile import Mode, get_default_mode
 from pytensor.configdefaults import config
 from pytensor.gradient import grad
 from pytensor.graph import ancestors
@@ -78,6 +78,26 @@ def test_cholesky_factor_solve_becomes_triangular():
             eye,
             atol=1e-8 if config.floatX.endswith("64") else 1e-4,
         )
+
+
+@pytest.mark.parametrize(
+    "construct, left_shape, right_shape, size",
+    [
+        (pt.linalg.block_diag, (1, 2), (3, 2), 4),
+        (pt.linalg.kron, (3, 2), (2, 3), 6),
+    ],
+)
+def test_rectangular_blocks_do_not_make_solve_triangular(
+    construct, left_shape, right_shape, size
+):
+    x = pt.matrix("x", dtype="float64", shape=right_shape)
+    a = pt.eye(size) + construct(pt.eye(*left_shape), x * pt.eye(*right_shape))
+    b = pt.ones(size)
+    out = solve(a, b)
+    optimized = pytensor.function([x], out, mode=Mode("py", "fast_run"))
+    original = pytensor.function([x], out, mode=Mode("py", None))
+    value = np.ones(right_shape)
+    assert_allclose(optimized(value), original(value))
 
 
 @pytest.mark.parametrize("declared", ["gen", "sym", "her"])

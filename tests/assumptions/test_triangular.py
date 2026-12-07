@@ -64,6 +64,57 @@ def test_kron_of_eyes_is_triangular(key):
     assert af.check(k, key)
 
 
+@pytest.mark.parametrize("key", [LOWER_TRIANGULAR, UPPER_TRIANGULAR])
+@pytest.mark.parametrize(
+    "construct, shapes, expected",
+    [
+        pytest.param(
+            pt.linalg.block_diag, ((2, 1), (1, 2)), FactState.UNKNOWN, id="offset-block"
+        ),
+        pytest.param(
+            pt.linalg.block_diag,
+            ((3, 3), (2, 1)),
+            FactState.TRUE,
+            id="rectangular-last-block",
+        ),
+        pytest.param(
+            pt.linalg.block_diag,
+            ((None, None), (2, 2)),
+            FactState.UNKNOWN,
+            id="unknown-block-offset",
+        ),
+        pytest.param(
+            pt.linalg.kron,
+            ((3, 2), (2, 3)),
+            FactState.UNKNOWN,
+            id="unequal-kron-strides",
+        ),
+        pytest.param(
+            pt.linalg.kron, ((3, 2), (2, 2)), FactState.TRUE, id="square-inner-kron"
+        ),
+        pytest.param(
+            pt.linalg.kron,
+            ((2, 2), (None, None)),
+            FactState.UNKNOWN,
+            id="unknown-kron-strides",
+        ),
+    ],
+)
+def test_triangularity_requires_aligned_blocks(key, construct, shapes, expected):
+    a, b = [assume(pt.matrix(shape=shape), **{key.name: True}) for shape in shapes]
+    out = construct(a, b)
+    _, af = make_fgraph(out)
+    assert af.get(out, key) is expected
+
+
+@pytest.mark.parametrize("construct", [pt.linalg.block_diag, pt.linalg.kron])
+@pytest.mark.parametrize("key", [LOWER_TRIANGULAR, UPPER_TRIANGULAR])
+def test_triangularity_preserved_for_symbolic_square_eye(key, construct):
+    out = construct(pt.eye(pt.iscalar("n")), pt.eye(pt.iscalar("m")))
+    _, af = make_fgraph(out)
+    assert af.get(out, key) is FactState.TRUE
+
+
 @pytest.mark.parametrize(
     "eye_args, lower, upper",
     [

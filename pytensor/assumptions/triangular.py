@@ -3,6 +3,7 @@ from pytensor.assumptions.alloc import (
     alloc_diag_rule,
     alloc_has_zero_off_diagonal,
     eye_band_is_empty,
+    eye_is_square,
 )
 from pytensor.assumptions.core import (
     LOWER_TRIANGULAR,
@@ -27,7 +28,7 @@ from pytensor.tensor.linalg.inverse import MatrixInverse
 from pytensor.tensor.linalg.products import KroneckerProduct, Sqrtm
 from pytensor.tensor.math import Dot
 from pytensor.tensor.subtensor import Subtensor
-from pytensor.tensor.variable import TensorConstant
+from pytensor.tensor.variable import TensorConstant, TensorVariable
 
 
 @register_assumption(LOWER_TRIANGULAR, Eye)
@@ -80,18 +81,44 @@ def _alloc_diag_upper(key, op, feature, fgraph, node, input_states):
 
 register_assumption(LOWER_TRIANGULAR, Alloc)(alloc_has_zero_off_diagonal)
 register_assumption(UPPER_TRIANGULAR, Alloc)(alloc_has_zero_off_diagonal)
-register_assumption(LOWER_TRIANGULAR, BlockDiagonal)(all_inputs_have_key)
-register_assumption(UPPER_TRIANGULAR, BlockDiagonal)(all_inputs_have_key)
 register_assumption(LOWER_TRIANGULAR, MatrixInverse)(propagate_first)
 register_assumption(UPPER_TRIANGULAR, MatrixInverse)(propagate_first)
 register_assumption(LOWER_TRIANGULAR, Dot)(all_inputs_have_key)
 register_assumption(UPPER_TRIANGULAR, Dot)(all_inputs_have_key)
-register_assumption(LOWER_TRIANGULAR, KroneckerProduct)(all_inputs_have_key)
-register_assumption(UPPER_TRIANGULAR, KroneckerProduct)(all_inputs_have_key)
 register_assumption(LOWER_TRIANGULAR, Sqrtm)(propagate_first)
 register_assumption(UPPER_TRIANGULAR, Sqrtm)(propagate_first)
 register_assumption(LOWER_TRIANGULAR, Subtensor)(subtensor_propagates_matrix_property)
 register_assumption(UPPER_TRIANGULAR, Subtensor)(subtensor_propagates_matrix_property)
+
+
+def _is_provably_square(var: TensorVariable) -> bool:
+    if var.type.ndim < 2:
+        return False
+    rows, cols = var.type.shape[-2:]
+    if rows is not None and cols is not None:
+        return rows == cols
+    match var.owner_op_and_inputs:
+        case (Eye(), n, m, _):
+            return eye_is_square(n, m) is FactState.TRUE
+    return False
+
+
+@register_assumption(LOWER_TRIANGULAR, BlockDiagonal)
+@register_assumption(UPPER_TRIANGULAR, BlockDiagonal)
+def _block_diag_triangular(key, op, feature, fgraph, node, input_states):
+    # A rectangular block offsets the origin of the next one.
+    if not all(_is_provably_square(block) for block in node.inputs[:-1]):
+        return [FactState.UNKNOWN]
+    return all_inputs_have_key(key, op, feature, fgraph, node, input_states)
+
+
+@register_assumption(LOWER_TRIANGULAR, KroneckerProduct)
+@register_assumption(UPPER_TRIANGULAR, KroneckerProduct)
+def _kron_triangular(key, op, feature, fgraph, node, input_states):
+    # The right input's dimensions are the row and column strides between blocks.
+    if not _is_provably_square(node.inputs[1]):
+        return [FactState.UNKNOWN]
+    return all_inputs_have_key(key, op, feature, fgraph, node, input_states)
 
 
 @register_assumption(LOWER_TRIANGULAR, Cholesky)
